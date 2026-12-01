@@ -1,0 +1,53 @@
+name: Build firmware (Waveshare ESP32-S3-Touch-LCD-2.8)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:   # cho phép bấm nút "Run workflow" thủ công
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: hud
+            defaults: sdkconfig.ws_s3_28.defaults
+          - name: mock
+            defaults: sdkconfig.ws_s3_28.defaults;sdkconfig.mock.defaults
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build (ESP-IDF 5.5, esp32s3, ${{ matrix.name }})
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: release-v5.5
+          target: esp32s3
+          path: waze-hud
+          command: |
+            rm -f dependencies.lock
+            idf.py -B build-${{ matrix.name }} -D IDF_TARGET=esp32s3 -D SDKCONFIG=sdkconfig.${{ matrix.name }} -D "SDKCONFIG_DEFAULTS=${{ matrix.defaults }}" build
+
+      - name: Merge into one flashable image (flash at 0x0)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: release-v5.5
+          target: esp32s3
+          path: waze-hud/build-${{ matrix.name }}
+          command: |
+            python -m esptool --chip esp32s3 merge_bin -o ../waze_hud_ws_s3_28_${{ matrix.name }}_factory.bin @flash_args
+
+      - name: Collect outputs
+        run: |
+          mkdir -p out
+          cp waze-hud/waze_hud_ws_s3_28_${{ matrix.name }}_factory.bin out/
+          cp waze-hud/build-${{ matrix.name }}/waze_hud_cyd_28.bin out/waze_hud_ws_s3_28_${{ matrix.name }}_app.bin || true
+          ls -la out
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.name }}
+          path: out/*.bin
